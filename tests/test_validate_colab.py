@@ -31,11 +31,14 @@ class ValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Backup verification failed"):
                 validation.save_report({"status": "success"}, root / "local", root / "drive")
 
+    @unittest.skipUnless(importlib.util.find_spec("IPython"), "IPython required for notebook syntax")
     def test_notebook_code_compiles(self):
+        from IPython.core.inputtransformer2 import TransformerManager
+        transformer = TransformerManager()
         notebook = json.loads((ROOT / "notebooks/colab_benchmark.ipynb").read_text())
         for index, cell in enumerate(notebook["cells"]):
             if cell["cell_type"] == "code":
-                compile("".join(cell["source"]), f"cell-{index}", "exec")
+                compile(transformer.transform_cell("".join(cell["source"])), f"cell-{index}", "exec")
 
 
 if __name__ == "__main__":
