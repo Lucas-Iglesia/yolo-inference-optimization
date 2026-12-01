@@ -1,0 +1,15 @@
+models:
+  - name: yolo11n
+    weights: yolo11n.pt
+    image_size: 640
+    batch_size: 1
+
+exports:
+  onnx:
+    enabled: true
+    dynamic: false
+    simplify: true
+
+  tensorrt:
+    enabled: false
+    precision: fp16
