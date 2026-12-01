@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Models
+*.pt
+*.onnx
+*.engine
+
+# Datasets
+data/
+
+# Generated local artifacts
+runs/
+outputs/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Secrets
+.env

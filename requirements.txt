@@ -1,0 +1,8 @@
+ultralytics
+onnx
+onnxruntime-gpu
+numpy
+pandas
+matplotlib
+pyyaml
+pytest
