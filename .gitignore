@@ -21,3 +21,12 @@ outputs/
 
 # Secrets
 .env
+
+# Local model exports and metadata
+models/
+
+# Packaging and experiment outputs
+*.egg-info/
+build/
+dist/
+experiments/phase2_*/
