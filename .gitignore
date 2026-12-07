@@ -30,3 +30,6 @@ models/
 build/
 dist/
 experiments/phase2_*/
+
+# Generated benchmark runs (publish selected results separately)
+experiments/20*/

@@ -1,0 +1,13 @@
+benchmark:
+  model: yolo11n
+  image_size: 640
+  batch_sizes: [1]
+  warmup_iterations: 50
+  measurement_iterations: 200
+  repetitions: 5
+  timing_scope: model_only
+  device: cuda
+  random_seed: 42
+  backends:
+    - pytorch_fp32
+    - onnx_cuda_fp32
