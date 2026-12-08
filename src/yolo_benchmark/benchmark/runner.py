@@ -4,12 +4,13 @@ import gc
 import hashlib
 from pathlib import Path
 import uuid
+import math
 
 import numpy as np
 import torch
 import yaml
 
-from yolo_benchmark.backends import ONNXBackend, PyTorchBackend
+from yolo_benchmark.backends import ONNXBackend, PyTorchBackend, TensorRTBackend
 from yolo_benchmark.evaluation.consistency import check_consistency
 from yolo_benchmark.utils.hardware import collect_hardware, file_identity
 from yolo_benchmark.utils.results import backup_experiment, save_experiment, summarize_latencies
@@ -17,7 +18,7 @@ from .memory import MemoryTracker
 from .timing import measure_inference
 
 ROOT = Path(__file__).resolve().parents[3]
-BACKENDS = {"pytorch_fp32", "onnx_cuda_fp32", "onnx_cpu_fp32"}
+BACKENDS = {"pytorch_fp32", "onnx_cuda_fp32", "onnx_cpu_fp32", "pytorch_fp16", "tensorrt_fp16"}
 
 
 def validate_config(config):
@@ -26,7 +27,8 @@ def validate_config(config):
     settings = dict(config["benchmark"])
     expected = {"model", "image_size", "batch_sizes", "warmup_iterations", "measurement_iterations",
                 "repetitions", "timing_scope", "device", "random_seed", "backends"}
-    if set(settings) != expected:
+    optional = {"fp16_rtol", "fp16_atol"}
+    if set(settings) - optional != expected:
         raise ValueError(f"Configuration keys differ: {sorted(set(settings) ^ expected)}")
     model = settings["model"]
     if not isinstance(model, str) or not model or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in model):
@@ -54,6 +56,15 @@ def validate_config(config):
         raise ValueError("Use onnx_cpu_fp32 with device cpu")
     if device.type == "cuda" and "onnx_cpu_fp32" in names:
         raise ValueError("Use onnx_cuda_fp32 with device cuda")
+    if any(n in names for n in ("pytorch_fp16", "tensorrt_fp16")):
+        if device.type != "cuda":
+            raise ValueError("FP16 configurations require CUDA")
+        for key in optional:
+            value = settings.get(key)
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"Specify an explicit finite nonnegative {key} for FP16 validation")
+    if "tensorrt_fp16" in names and batches != [1]:
+        raise ValueError("TensorRT currently requires batch_sizes: [1]")
     return settings
 
 
@@ -72,8 +83,10 @@ class BenchmarkRunner:
 
     def _backend(self, name):
         model = self.settings["model"]
-        if name == "pytorch_fp32":
-            return PyTorchBackend(self.models_dir / f"{model}.pt", device=self.device)
+        if name.startswith("pytorch_"):
+            return PyTorchBackend(self.models_dir / f"{model}.pt", device=self.device, precision=name.rsplit("_", 1)[1])
+        if name == "tensorrt_fp16":
+            return TensorRTBackend(self.models_dir / f"{model}.engine", device=self.device, precision="fp16")
         return ONNXBackend(self.models_dir / f"{model}.onnx", device=self.device,
                            io_binding=self.device.type == "cuda")
 
@@ -115,7 +128,8 @@ class BenchmarkRunner:
             reference = PyTorchBackend(self.models_dir / f"{settings['model']}.pt", device=self.device)
             try:
                 reference.load()
-                consistency = check_consistency(reference, backend, inputs)
+                tolerances = {"rtol": settings["fp16_rtol"], "atol": settings["fp16_atol"]} if backend.precision == "fp16" else {}
+                consistency = check_consistency(reference, backend, inputs, **tolerances)
                 if not consistency["passed"]:
                     raise RuntimeError(f"Consistency check failed: {consistency}")
             finally:
@@ -123,13 +137,15 @@ class BenchmarkRunner:
                 gc.collect()
                 if self.device.type == "cuda":
                     torch.cuda.empty_cache()
+            if isinstance(backend, TensorRTBackend) and backend.provenance["weights_sha256"] != file_identity(self.models_dir / f"{settings['model']}.pt")["sha256"]:
+                raise ValueError("TensorRT engine was built from different PyTorch weights")
             prepared = backend.prepare(inputs)
             backend.synchronize()
             memory = MemoryTracker(self.device)
             metadata = {
                 "status": "success", "experiment_id": experiment_id,
                 "started_at": datetime.now(timezone.utc).isoformat(),
-                "config": settings, "backend": name, "batch_size": batch,
+                "config": settings, "backend": name, "batch_size": batch, "precision_policy": backend.precision,
                 "environment": environment, "model_artifact": file_identity(backend.model_path),
                 "reference_artifact": file_identity(self.models_dir / f"{settings['model']}.pt"),
                 "input": {"shape": list(prepared.shape), "dtype": str(prepared.dtype),
@@ -146,6 +162,11 @@ class BenchmarkRunner:
                     "note": "ORT may assign unsupported nodes to CPU; binding avoids input/output host transfers"},
                 "consistency": consistency,
             }
+            if isinstance(backend, TensorRTBackend):
+                metadata["tensorrt"] = {"runtime": backend.runtime_info, "provenance": backend.provenance,
+                                        "input_dtype": str(backend.input_buffer.dtype),
+                                        "output_dtype": str(backend.output_buffer.dtype), "reused_buffers": True}
+                metadata["protocol"]["includes"] = "backend dispatch and final synchronization; TensorRT buffers reused"
             if hasattr(backend, "session"):
                 metadata["onnx_providers"] = backend.session.get_providers()
                 metadata["onnx_provider_options"] = backend.session.get_provider_options()

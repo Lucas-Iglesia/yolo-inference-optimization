@@ -65,7 +65,7 @@ class ExportTests(unittest.TestCase):
         config["exports"]["tensorrt"]["enabled"] = True
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with patch.dict(sys.modules, {"torch": torch, "ultralytics": types.SimpleNamespace(YOLO=FakeYOLO)}), patch.object(export, "verify_onnx", return_value={"comparison": "passed"}):
+            with patch.dict(sys.modules, {"torch": torch, "ultralytics": types.SimpleNamespace(YOLO=FakeYOLO)}), patch.object(export, "verify_onnx", return_value={"comparison": "passed"}), patch("yolo_benchmark.utils.tensorrt.preflight", return_value={"tensorrt": "test"}):
                 export.export_one(config["models"][0], config["exports"], root, root)
             self.assertEqual((root / "yolo11n.onnx").read_bytes(), b"fp32")
             self.assertEqual((root / "yolo11n.engine").read_bytes(), b"engine")

@@ -1,0 +1,19 @@
+benchmark:
+  model: yolo11n
+  image_size: 640
+  batch_sizes: [1]
+  warmup_iterations: 50
+  measurement_iterations: 200
+  repetitions: 5
+  timing_scope: model_only
+  device: cuda
+  random_seed: 42
+  # Initial, explicit screening thresholds; validate on GPU and real images.
+  # Do not relax these automatically when a comparison fails.
+  fp16_rtol: 0.01
+  fp16_atol: 0.01
+  backends:
+    - pytorch_fp32
+    - pytorch_fp16
+    - onnx_cuda_fp32
+    - tensorrt_fp16

@@ -1,4 +1,4 @@
-"""Allocator measurements; these are NOT total ONNX Runtime GPU peaks."""
+"""Allocator measurements; these are NOT total ONNX Runtime/TensorRT GPU peaks."""
 import torch
 
 
@@ -28,6 +28,6 @@ class MemoryTracker:
         })
 
     def report(self):
-        return {"scope": "PyTorch allocator only; excludes ONNX Runtime internal allocations. "
+        return {"scope": "PyTorch allocator only; excludes ONNX Runtime and TensorRT internal allocations. "
                 "Device usage is an end-of-repetition snapshot across all processes, not a peak.",
                 "repetitions": self.samples}

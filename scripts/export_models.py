@@ -110,6 +110,9 @@ def export_one(spec, exports, output_dir, config_dir):
     try:
         if exports["tensorrt"]["enabled"] and not torch.cuda.is_available():
             raise RuntimeError("TensorRT requires an NVIDIA GPU: select a GPU runtime in Colab")
+        if exports["tensorrt"]["enabled"]:
+            from yolo_benchmark.utils.tensorrt import preflight
+            metadata["tensorrt_preflight"] = preflight()
         weights = output_dir / f"{spec['name']}.pt"
         source = Path(spec["weights"]).expanduser()
         # Bare official filenames download directly into models/. Custom paths
@@ -148,6 +151,11 @@ def export_one(spec, exports, output_dir, config_dir):
                 shutil.copy2(engine, destination)
             metadata["tensorrt_arguments"] = settings
             metadata["artifacts"]["tensorrt"] = artifact(destination)
+            provenance = {"precision": exports["tensorrt"]["precision"],
+                          "sha256": metadata["artifacts"]["tensorrt"]["sha256"],
+                          "weights_sha256": metadata["artifacts"]["pytorch"]["sha256"],
+                          "runtime": metadata["tensorrt_preflight"], "arguments": settings}
+            destination.with_suffix(".engine.json").write_text(json.dumps(provenance, indent=2) + "\n")
         metadata["status"] = "success"
     except Exception as exc:
         metadata["status"] = "failed"

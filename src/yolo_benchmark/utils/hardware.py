@@ -19,7 +19,7 @@ def file_identity(path):
 def collect_hardware(device, repo_root):
     device = torch.device(device)
     packages = {}
-    for name in ("torch", "ultralytics", "numpy", "onnxruntime", "onnxruntime-gpu", "onnx", "PyYAML"):
+    for name in ("torch", "ultralytics", "numpy", "onnxruntime", "onnxruntime-gpu", "onnx", "PyYAML", "tensorrt"):
         try:
             packages[name] = version(name)
         except PackageNotFoundError:
