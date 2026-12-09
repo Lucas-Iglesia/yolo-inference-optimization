@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import torch
 
 from yolo_benchmark.backends import ONNXBackend, PyTorchBackend, TensorRTBackend
 from yolo_benchmark.evaluation.consistency import check_consistency
@@ -35,6 +36,10 @@ def main():
     args.atol = 1e-4 if args.atol is None else args.atol
     report = {"candidate": args.candidate, "reference_precision": args.reference_precision, "engine": str(args.engine),"status": "running", "device": args.device, "precision": args.precision,
               "io_binding": args.io_binding, "weights": str(args.weights), "onnx": str(args.onnx), "seed": 0, "samples": []}
+    # Match the FP32 policy used by the benchmark runner.
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    report["tf32_enabled"] = False
     try:
         reference = PyTorchBackend(args.weights, args.device, args.reference_precision).load()
         if args.candidate == "onnx":
@@ -49,12 +54,18 @@ def main():
                 raise ValueError("TensorRT engine was built from different PyTorch weights")
             report["tensorrt"] = candidate.runtime_info
             report["engine_provenance"] = candidate.provenance
+        report["reference_dtype"] = str(reference.dtype)
+        report["candidate_input_dtype"] = str(candidate.dtype)
         shape = (args.batch_size, 3, args.image_size, args.image_size)
         rng = np.random.default_rng(0)
         for name, inputs in (("zeros", np.zeros(shape, np.float32)), ("ones", np.ones(shape, np.float32)), ("random", rng.random(shape, dtype=np.float32))):
             result = check_consistency(reference, candidate, inputs, rtol=args.rtol, atol=args.atol)
             report["samples"].append({"input": name, **result})
             print(f"{name}: passed={result['passed']}, MAE={result['mae']:.6g}, max={result['max_absolute_error']:.6g}", flush=True)
+            for group_name, group in result["groups"].items():
+                print(f"  {group_name}: mismatches={group['mismatched_elements']} "
+                      f"({group['mismatch_fraction']:.3%}), MAE={group['mae']:.6g}, "
+                      f"max={group['max_absolute_error']:.6g}", flush=True)
         if not all(sample["passed"] for sample in report["samples"]):
             raise RuntimeError("Backend outputs differ beyond the configured tolerances")
         report["status"] = "success"
