@@ -42,7 +42,10 @@ def backup_experiment(source, backup_root):
     backup_root.mkdir(parents=True, exist_ok=True)
     destination = backup_root / source.name
     shutil.copytree(source, destination)
-    for name in ("metadata.json", "metrics.json", "latencies.csv"):
+    names = ["metadata.json", "metrics.json", "latencies.csv"]
+    if (source / "accuracy_evidence.json").exists():
+        names.append("accuracy_evidence.json")
+    for name in names:
         if (source / name).read_bytes() != (destination / name).read_bytes():
             raise RuntimeError(f"Backup verification failed: {destination / name}")
     return destination

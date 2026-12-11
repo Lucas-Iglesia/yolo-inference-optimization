@@ -12,6 +12,7 @@ import yaml
 
 from yolo_benchmark.backends import ONNXBackend, PyTorchBackend, TensorRTBackend
 from yolo_benchmark.evaluation.consistency import check_consistency
+from yolo_benchmark.evaluation.accuracy_gate import AccuracyGate, validation_decision
 from yolo_benchmark.utils.hardware import collect_hardware, file_identity
 from yolo_benchmark.utils.results import backup_experiment, save_experiment, summarize_latencies
 from .memory import MemoryTracker
@@ -69,7 +70,7 @@ def validate_config(config):
 
 
 class BenchmarkRunner:
-    def __init__(self, config, output_dir="experiments", *, models_dir=None, backup_dir=None):
+    def __init__(self, config, output_dir="experiments", *, models_dir=None, backup_dir=None, accuracy_report=None):
         """config is a YAML path or a mapping. Relative CLI paths use the cwd."""
         if isinstance(config, (str, Path)):
             config = yaml.safe_load(Path(config).read_text())
@@ -77,6 +78,8 @@ class BenchmarkRunner:
         self.output_dir = Path(output_dir).resolve()
         self.models_dir = Path(models_dir).resolve() if models_dir else ROOT / "models"
         self.backup_dir = Path(backup_dir).resolve() if backup_dir else None
+        self.accuracy_gate = AccuracyGate(accuracy_report) if accuracy_report else None
+        self.accuracy_evidence = {}
         self.device = torch.device(self.settings["device"])
         if self.device.type == "cuda" and self.device.index is None:
             self.device = torch.device("cuda:0")
@@ -105,6 +108,18 @@ class BenchmarkRunner:
             torch.backends.cudnn.allow_tf32 = False
             torch.manual_seed(settings["random_seed"])
             environment = collect_hardware(self.device, ROOT)
+            # Reject stale evidence before running any experiment.
+            self.accuracy_evidence = {}
+            if self.accuracy_gate:
+                weights_hash = file_identity(self.models_dir / f"{settings['model']}.pt")["sha256"]
+                for name in settings["backends"]:
+                    if name in {"pytorch_fp16", "tensorrt_fp16"}:
+                        suffix = '.engine' if name == 'tensorrt_fp16' else '.pt'
+                        artifact_hash = file_identity(self.models_dir / f"{settings['model']}{suffix}")["sha256"]
+                        for batch in settings["batch_sizes"]:
+                            self.accuracy_evidence[(name, batch)] = self.accuracy_gate.validate(name,
+                                weights_sha256=weights_hash, artifact_sha256=artifact_hash,
+                                image_size=settings['image_size'], batch=batch, environment=environment)
             paths = []
             for batch in settings["batch_sizes"]:
                 shape = (batch, 3, settings["image_size"], settings["image_size"])
@@ -130,8 +145,9 @@ class BenchmarkRunner:
                 reference.load()
                 tolerances = {"rtol": settings["fp16_rtol"], "atol": settings["fp16_atol"]} if backend.precision == "fp16" else {}
                 consistency = check_consistency(reference, backend, inputs, **tolerances)
+                validation = validation_decision(consistency, self.accuracy_evidence.get((name, batch)))
                 if not consistency["passed"]:
-                    raise RuntimeError(f"Consistency check failed: {consistency}")
+                    print("Synthetic tolerance exceeded; accepting matching real-image accuracy evidence for " + name, flush=True)
             finally:
                 del reference
                 gc.collect()
@@ -160,7 +176,7 @@ class BenchmarkRunner:
                     "excludes": "loading, consistency checks, input generation/transfer, warmup, statistics, file IO",
                     "order": "fixed configured backend order; sequential, not concurrent",
                     "note": "ORT may assign unsupported nodes to CPU; binding avoids input/output host transfers"},
-                "consistency": consistency,
+                "consistency": consistency, "validation": validation,
             }
             if isinstance(backend, TensorRTBackend):
                 metadata["tensorrt"] = {"runtime": backend.runtime_info, "provenance": backend.provenance,
@@ -178,6 +194,8 @@ class BenchmarkRunner:
             metrics["memory"] = memory.report()
             metadata["finished_at"] = datetime.now(timezone.utc).isoformat()
             path = save_experiment(self.output_dir / experiment_id, metadata, metrics, rows)
+            if validation['policy'] == 'real_image_accuracy':
+                (path / 'accuracy_evidence.json').write_bytes(self.accuracy_gate.content)
             print(f"Saved {path}: mean={metrics['aggregate']['mean_ms']:.3f} ms", flush=True)
             if self.backup_dir:
                 backup_experiment(path, self.backup_dir)

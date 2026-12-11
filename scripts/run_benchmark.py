@@ -13,8 +13,9 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=ROOT / "experiments")
     parser.add_argument("--models-dir", type=Path, default=ROOT / "models")
     parser.add_argument("--backup-dir", type=Path, help="Copy and verify completed results here, e.g. mounted Drive")
+    parser.add_argument("--accuracy-report", type=Path, help="Passed real-image evaluation for exact FP16 artifacts; default remains strict synthetic validation")
     args = parser.parse_args()
-    BenchmarkRunner(args.config, args.output_dir, models_dir=args.models_dir, backup_dir=args.backup_dir).run()
+    BenchmarkRunner(args.config, args.output_dir, models_dir=args.models_dir, backup_dir=args.backup_dir, accuracy_report=args.accuracy_report).run()
 
 
 if __name__ == "__main__":
